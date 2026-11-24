@@ -152,18 +152,14 @@ class SharedItineraryManager {
             const daySection = document.createElement('div');
             daySection.className = 'day-section';
 
-            const cidade = cidadeDoDestino(roteiro.destino);
             const atividadesHTML = (dia.atividades || []).map(atividade => `
                 <div class="activity-card">
                     <div class="activity-image">
                         ${htmlImagem({
-                            termos: [
-                                atividade.lugarReal && atividade.lugarReal.wikipedia,
-                        atividade.lugarReal ? `${atividade.lugarReal.nome} ${cidade}` : '',
-                        atividade.nome ? `${atividade.nome} ${cidade}` : '',
-                                atividade.local ? `${atividade.local} ${cidade}` : '',
-                                cidade
-                            ],
+                            nome: atividade.nome,
+                            local: atividade.local || '',
+                            lugar: atividade.lugarReal,
+                            destino: roteiro.destino,
                             alt: atividade.nome || 'Atividade',
                             largura: 300,
                             altura: 220
@@ -185,26 +181,19 @@ class SharedItineraryManager {
                     <h2>${e(dia.titulo || 'Dia do roteiro')}</h2>
                 </div>
                 <div class="activities-grid">${atividadesHTML}</div>
-                <div class="meals-section">
+                ${['cafe', 'almoco', 'jantar'].some(r => refeicoes[r]) ? `<div class="meals-section">
                     <h4>Refeições</h4>
                     <div class="meals-grid">
+                        ${[['cafe', 'Café'], ['almoco', 'Almoço'], ['jantar', 'Jantar']]
+                            .filter(([r]) => refeicoes[r])
+                            .map(([r, rotulo]) => `
                         <div class="meal-item">
-                            <div class="meal-label">Café</div>
-                            <div class="meal-name">${e(refeicoes.cafe || 'Sugestão não informada')}</div>
-                            ${htmlLinkMapa((dia.refeicoesReais || {}).cafe, roteiro, refeicoes.cafe)}
-                        </div>
-                        <div class="meal-item">
-                            <div class="meal-label">Almoço</div>
-                            <div class="meal-name">${e(refeicoes.almoco || 'Sugestão não informada')}</div>
-                            ${htmlLinkMapa((dia.refeicoesReais || {}).almoco, roteiro, refeicoes.almoco)}
-                        </div>
-                        <div class="meal-item">
-                            <div class="meal-label">Jantar</div>
-                            <div class="meal-name">${e(refeicoes.jantar || 'Sugestão não informada')}</div>
-                            ${htmlLinkMapa((dia.refeicoesReais || {}).jantar, roteiro, refeicoes.jantar)}
-                        </div>
+                            <div class="meal-label">${rotulo}</div>
+                            <div class="meal-name">${e(refeicoes[r])}</div>
+                            ${htmlLinkMapa((dia.refeicoesReais || {})[r], roteiro, refeicoes[r])}
+                        </div>`).join('')}
                     </div>
-                </div>
+                </div>` : ''}
                 <div class="tips-section">
                     <h4>💡 Dicas Importantes</h4>
                     <p>${e(dia.dicas || 'Sem dicas adicionais.')}</p>
@@ -215,6 +204,7 @@ class SharedItineraryManager {
         });
 
         carregarImagensReais(itineraryDays);
+        renderizarHospedagem(this.itinerary);
 
         document.querySelectorAll('#btnSaveToMyAccount, #btnShareAgain, #btnShare, #btnExport').forEach(btn => {
             btn.disabled = false;
@@ -239,14 +229,6 @@ class SharedItineraryManager {
 
         const btnExport = document.getElementById('btnExport');
         if (btnExport) btnExport.addEventListener('click', () => this.exportToPDF());
-
-        // Botões dos hotéis abrem a busca real no Booking para o destino
-        document.querySelectorAll('#hotelsGrid .hotel-card button').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const destino = this.itinerary ? this.itinerary.destino : '';
-                window.open(`https://www.booking.com/searchresults.html?ss=${encodeURIComponent(destino || '')}`, '_blank', 'noopener');
-            });
-        });
     }
 
     // Copia o roteiro para "Minhas Viagens" do usuário (mesmo formato usado em criar.js)

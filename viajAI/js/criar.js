@@ -20,6 +20,53 @@ function numeroOuNulo(valor) {
     return isFinite(n) && n >= 0 ? Math.round(n) : null;
 }
 
+// Correções de segurança depois que a IA responde (caso ela ignore alguma regra do prompt)
+const MENCAO_HOSPEDAGEM = /\b(d[oa]s?|desde [oa]|a partir d[oa]|saindo d[oa])\s+(seu |sua )?(hotel|pousada|hospedagem|hostel|acomoda[cç][aã]o)\b/gi;
+
+function horaEmMinutos(horario) {
+    const m = String(horario || '').match(/(\d{1,2})[:h](\d{2})?/);
+    return m ? Number(m[1]) * 60 + Number(m[2] || 0) : null;
+}
+
+function ajustarRoteiroDaIA(roteiro) {
+    const dias = roteiro.dias || [];
+
+    dias.forEach((dia, indiceDia) => {
+        // "Do hotel, 15 min de carro": a pessoa ainda não reservou hotel; troca por "do centro"
+        (dia.atividades || []).forEach(atividade => {
+            if (atividade.comoChegar) {
+                atividade.comoChegar = String(atividade.comoChegar).replace(MENCAO_HOSPEDAGEM, (_, prep) => {
+                    const novo = /^d[oa]s?$/i.test(prep) ? 'do centro' : prep.toLowerCase().replace(/[oa]$/, 'o') + ' centro';
+                    // Mantém a maiúscula se a frase começava assim ("Do hotel" -> "Do centro")
+                    return /^[A-ZÀ-Ý]/.test(prep) ? novo[0].toUpperCase() + novo.slice(1) : novo;
+                });
+            }
+        });
+
+        dia.refeicoes = dia.refeicoes || {};
+        delete dia.refeicoes._obs;
+
+        // Dia 1: sem café/almoço antes da primeira atividade (a pessoa ainda está chegando)
+        if (indiceDia === 0) {
+            const inicios = (dia.atividades || []).map(a => horaEmMinutos(a.horario)).filter(m => m !== null);
+            const primeira = inicios.length ? Math.min(...inicios) : null;
+            if (primeira !== null) {
+                if (primeira >= 11 * 60) dia.refeicoes.cafe = null;
+                if (primeira >= 14 * 60) dia.refeicoes.almoco = null;
+            }
+        }
+
+        // Custo de refeição que não vai acontecer não entra na soma
+        const custos = dia.refeicoesCustos || {};
+        ['cafe', 'almoco', 'jantar'].forEach(chave => {
+            if (!dia.refeicoes[chave]) custos[chave] = 0;
+        });
+        dia.refeicoesCustos = custos;
+    });
+
+    return roteiro;
+}
+
 // Soma os custos que a IA estimou. A conta é feita aqui (e não pela IA),
 // porque modelos de linguagem erram somas com frequência.
 function calcularCustos(roteiro, formData) {
@@ -52,6 +99,14 @@ function calcularCustos(roteiro, formData) {
         dia.custoTotalDia = totalDia;
         total += totalDia;
     });
+
+    // Preço por noite da hospedagem (grupo todo) em cada faixa; null se a IA não mandou
+    const hospedagem = roteiro.hospedagem || {};
+    roteiro.hospedagem = {
+        economico: numeroOuNulo(hospedagem.economico),
+        moderado: numeroOuNulo(hospedagem.moderado),
+        luxo: numeroOuNulo(hospedagem.luxo)
+    };
 
     const limite = numeroSeguro(formData.orcamentoValor);
     roteiro.custoTotalEstimado = total;
@@ -129,6 +184,7 @@ class CreateItineraryManager {
             dataInicio: '',
             dataFim: '',
             interesses: [],
+            lugaresDesejados: [],
             orcamento: 'moderado',
             origem: '',
             orcamentoValor: ''
@@ -164,6 +220,7 @@ class CreateItineraryManager {
                         dataInicio: salvo.dataInicio,
                         dataFim: salvo.dataFim,
                         interesses: salvo.interesses || roteiro.interesses,
+                        lugaresDesejados: salvo.lugaresDesejados || roteiro.lugaresDesejados || [],
                         orcamento: salvo.orcamento || roteiro.orcamento,
                         origem: salvo.origem || roteiro.origem,
                         orcamentoValor: salvo.orcamentoValor || roteiro.orcamentoValor
@@ -187,6 +244,7 @@ class CreateItineraryManager {
         setValor('qtdPessoas', dados.pessoas);
         setValor('origem', dados.origem);
         setValor('orcamentoValor', dados.orcamentoValor);
+        setValor('lugaresDesejados', (dados.lugaresDesejados || []).join('\n'));
 
         // Datas que já passaram não são reaproveitadas
         if (dados.dataInicio && dados.dataInicio >= hoje) setValor('dataInicio', dados.dataInicio);
@@ -218,6 +276,7 @@ class CreateItineraryManager {
             dataInicio: document.getElementById('dataInicio')?.value || '',
             dataFim: document.getElementById('dataFim')?.value || '',
             interesses: Array.from(document.querySelectorAll('input[name="interesses"]:checked')).map(cb => cb.value),
+            lugaresDesejados: this.lerLugaresDesejados(),
             orcamento: document.querySelector('input[name="orcamento"]:checked')?.value || 'moderado',
             origem: document.getElementById('origem')?.value || '',
             orcamentoValor: document.getElementById('orcamentoValor')?.value || ''
@@ -369,6 +428,14 @@ class CreateItineraryManager {
                 this.updateSummary();
             });
         });
+
+        const lugaresDesejados = document.getElementById('lugaresDesejados');
+        if (lugaresDesejados) {
+            lugaresDesejados.addEventListener('input', () => {
+                this.formData.lugaresDesejados = this.lerLugaresDesejados();
+                this.updateSummary();
+            });
+        }
 
         document.querySelectorAll('input[name="orcamento"]').forEach(radio => {
             radio.addEventListener('change', (e) => {
@@ -647,8 +714,28 @@ class CreateItineraryManager {
         }
 
         this.formData.interesses = interesses;
+        this.formData.lugaresDesejados = this.lerLugaresDesejados();
         this.updateSummary();
         return true;
+    }
+
+    lerLugaresDesejados() {
+        const campo = document.getElementById('lugaresDesejados');
+        if (!campo) return this.formData.lugaresDesejados || [];
+
+        const unicos = [];
+        String(campo.value || '')
+            .split(/[\n,;]+/)
+            .map(item => item.trim().replace(/\s+/g, ' '))
+            .filter(Boolean)
+            .forEach(item => {
+                const chave = this.normalizarTexto(item);
+                if (chave && !unicos.some(existente => this.normalizarTexto(existente) === chave)) {
+                    unicos.push(item);
+                }
+            });
+
+        return unicos.slice(0, 5);
     }
 
     goToStep(step) {
@@ -747,6 +834,12 @@ class CreateItineraryManager {
                 : '-';
         }
 
+        const summaryLugaresDesejados = document.getElementById('summaryLugaresDesejados');
+        if (summaryLugaresDesejados) {
+            const lugares = this.formData.lugaresDesejados || this.lerLugaresDesejados();
+            summaryLugaresDesejados.textContent = lugares.length ? lugares.join(', ') : 'Nenhum informado';
+        }
+
         const summaryOrcamento = document.getElementById('summaryOrcamento');
 
         if (summaryOrcamento) {
@@ -805,6 +898,7 @@ class CreateItineraryManager {
             console.log('Pessoas:', this.formData.pessoas);
             console.log('Interesses:', this.formData.interesses);
 
+             this.mostrarEtapa(1);
             // 1) Busca lugares que existem de verdade no destino (OpenStreetMap).
             //    Se falhar, segue sem a lista (a IA sugere de memória, como antes).
             this.atualizarTextoCarregando(`Buscando lugares reais em ${this.formData.destino.split(',')[0]}...`);
@@ -820,6 +914,12 @@ class CreateItineraryManager {
             } catch (erroLugares) {
                 console.warn('⚠️ Não foi possível buscar lugares reais. Gerando sem a lista:', erroLugares.message);
             }
+
+              this.mostrarEtapa(2)
+            const lugaresPrioritarios = lugares
+                ? encontrarLugaresDesejados(this.formData.lugaresDesejados, lugares)
+                : [];
+            console.log('⭐ Lugares desejados:', lugaresPrioritarios);
 
             // 2) Pede o roteiro à IA
             this.atualizarTextoCarregando('Montando seu roteiro com IA...');
@@ -839,7 +939,7 @@ class CreateItineraryManager {
                         },
                         {
                             role: 'user',
-                            content: this.buildPrompt(lugares)
+                            content: this.buildPrompt(lugares, lugaresPrioritarios)
                         }
                     ],
                     response_format: {
@@ -899,6 +999,7 @@ class CreateItineraryManager {
             }
 
             console.log('✅ JSON parseado com sucesso');
+            ajustarRoteiroDaIA(itinerary);
 
             // 3) Confere os lugares escolhidos pela IA e anexa a localização real
             if (lugares) {
@@ -907,6 +1008,7 @@ class CreateItineraryManager {
                 console.log(`✅ Lugares verificados no mapa: ${fonte.verificados} de ${fonte.total}`);
             }
 
+            this.mostrarEtapa(3);
             // 4) Soma os custos estimados e confere se passou do limite informado
             calcularCustos(itinerary, this.formData);
 
@@ -917,6 +1019,7 @@ class CreateItineraryManager {
 
         } catch (error) {
             console.error('❌ Erro ao gerar roteiro:', error);
+            this.mostrarEtapa(0);
             alert('❌ Erro: ' + error.message);
 
         } finally {
@@ -944,7 +1047,25 @@ class CreateItineraryManager {
         if (generateLoader) generateLoader.textContent = texto;
     }
 
-    buildPrompt(lugares = null) {
+     mostrarEtapa(numero) {
+        const painel = document.getElementById('painelEspera');
+        if (!painel) return;
+
+        painel.classList.toggle('hidden', numero === 0);
+
+        [1, 2, 3].forEach(n => {
+            const item = document.getElementById('etapa' + n);
+            if (!item) return;
+            item.classList.toggle('feita', n < numero);
+            item.classList.toggle('ativa', n === numero);
+        });
+
+        if (numero === 1 && painel.scrollIntoView) {
+            painel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+    }
+
+    buildPrompt(lugares = null, lugaresPrioritarios = []) {
         const periodo = (this.formData.dataInicio && this.formData.dataFim)
             ? `\nA viagem ocorrerá entre ${this.formatarData(this.formData.dataInicio)} e ${this.formatarData(this.formData.dataFim)}. Leve esse período em consideração (estação do ano, clima, eventos ou datas comemorativas relevantes no destino).\n`
             : '';
@@ -977,12 +1098,14 @@ ${linhaOrcamentoValor}
         const regrasRealismo = `REGRAS PARA O ROTEIRO SER REAL:
 - Cada dia fica em uma região só, na ordem do caminho (sem ir e voltar pela cidade).
 - Em "comoChegar", diga como ir do ponto anterior até a atividade (meio de transporte e tempo aproximado).
+- O viajante AINDA NÃO ESCOLHEU A HOSPEDAGEM: você não sabe onde ele vai ficar. Na PRIMEIRA atividade de cada dia, use o centro da cidade como referência (ex.: "Do centro, cerca de 15 min de carro ou aplicativo"). Nas outras, parta da atividade anterior. NUNCA escreva "do hotel", "da pousada" ou "da hospedagem".
 - Respeite horário de funcionamento e dias fechados (museus, mercados e igrejas costumam ter horários e dias fechados). Se não souber, escreva "confirmar horário" na descrição.
 - Em "reserva", responda "sim" se precisa reservar ou comprar ingresso antes, ou "não".
 - Passeios em outra ilha ou cidade ocupam o dia inteiro; não encaixe outras atividades grandes junto.
 - Deixe de 1h30 a 2h para cada atividade e considere o tempo de deslocamento entre elas.
 - "custoEstimado" é um número em reais para o grupo todo (use 0 para o que é grátis). "refeicoesCustos" é o gasto estimado de cada refeição para o grupo todo. "transporteLocalDia" é o gasto estimado com transporte local no dia.
 - Se você não tiver uma ideia razoável do preço de algo, use null no custo. Não invente valores.
+- Em "hospedagem", estime o preço MÉDIO REAL por noite, em R$, que o grupo pagaria hoje no Booking em ${this.formData.destino}${this.formData.dataInicio ? ' nessas datas (considere alta temporada, feriados e eventos)' : ''}, somando ${Math.ceil(qtdPessoas / 2)} quarto${Math.ceil(qtdPessoas / 2) > 1 ? 's' : ''} para ${qtdPessoas} pessoa${qtdPessoas > 1 ? 's' : ''}: "economico" = pousada/hostel bem avaliado com quarto privativo; "moderado" = hotel 3 a 4 estrelas bem localizado; "luxo" = hotel 5 estrelas. Use preços de mercado atuais, convertidos para reais; não subestime.
 - Valores são estimativas: avise isso em pelo menos uma dica do roteiro.
 
 ERROS PARA EVITAR:
@@ -992,11 +1115,41 @@ ERROS PARA EVITAR:
 - Lugares famosos e caros (ex.: cafés históricos, passeios turísticos exclusivos) não combinam com orçamento econômico.
 - Não repita o mesmo lugar em dias diferentes.
 
+INTERESSES (obrigatório):
+- Cada interesse escolhido (${this.formData.interesses.join(', ')}) precisa aparecer em PELO MENOS UMA atividade da viagem. Se a descrição do roteiro cita um interesse, ele tem que estar nas atividades.
+- Se "praia" for um interesse e o destino tiver praia, inclua pelo menos uma praia de verdade, pelo nome.
+
+DIAS SEM BURACOS:
+- Dias inteiros: de 3 a 5 atividades. Dia da chegada e dia da volta: de 1 a 3, só no período em que a pessoa está na cidade.
+- Entre 9h e 19h, não deixe mais de 3 horas seguidas sem atividade ou refeição (exceto antes da chegada no dia 1 e depois da saída no último dia).
+- Se sobrar tempo no fim da tarde, sugira algo perto da última atividade (mirante, pôr do sol, orla, feira, centro histórico).
+
+REFEIÇÕES NO DIA DA CHEGADA E DA VOLTA:
+- Refeições que acontecem ANTES de a pessoa chegar ou DEPOIS de ela ir embora devem ser null (ex.: se a primeira atividade do dia 1 é às 14:00, "cafe" e "almoco" do dia 1 são null). O mesmo vale para o custo dessas refeições.
+
+DICAS (obrigatório):
+- A dica de cada dia deve ser ESPECÍFICA daquele dia e de ${this.formData.destino}: cite um lugar, horário, transporte, costume local, prato típico, melhor hora para visitar ou como evitar fila.
+- PROIBIDO dicas genéricas que servem para qualquer cidade, como "os custos são estimativas", "os preços podem variar", "reserve tempo para relaxar", "aproveite o dia" ou "planeje com antecedência".
+
 ANTES DE RESPONDER, CONFIRA:
+- Todos os interesses (${this.formData.interesses.join(', ')}) aparecem em alguma atividade?
+- Algum dia tem buraco de mais de 3 horas?
+- As refeições antes da chegada e depois da volta estão null?
+- Nenhum "comoChegar" fala em hotel?
+- As dicas são específicas da cidade?
 - A soma dos custos é menor que o valor total informado?
 - Cada dia fica em uma região só?
 - O dia 1 e o último dia estão leves?
 - Nenhum lugar se repete e nenhum nome foi inventado?`;
+
+        const blocoLugaresDesejados = this.formData.lugaresDesejados.length
+            ? `LUGARES QUE O USUÁRIO QUER CONHECER:\n${this.formData.lugaresDesejados.map(nome => `- ${nome}`).join('\n')}\n\n` +
+              (lugaresPrioritarios.length
+                  ? `CONFIRMAÇÃO NO MAPA:\n${lugaresPrioritarios.map(item => item.encontrado
+                      ? `- ${item.solicitado} -> confirmado como "${item.nome}" (${item.id})`
+                      : `- ${item.solicitado} -> não localizado com segurança`).join('\n')}\n\n`
+                  : '')
+            : '';
 
         // Com lista de lugares reais: a IA só pode escolher entre eles
         const regrasLocais = lugares ? `LUGARES REAIS DISPONÍVEIS EM ${this.formData.destino.toUpperCase()} (dados do OpenStreetMap):
@@ -1004,16 +1157,18 @@ ${formatarLugaresParaPrompt(lugares)}
 
 REGRAS OBRIGATÓRIAS SOBRE OS LOCAIS:
 - As atividades devem usar lugares DESTA LISTA. Coloque o ID do lugar em "lugarId" e use o nome do lugar em "nome" (pode acrescentar a ação, ex: "Visita ao Museu X").
+- Os lugares confirmados que o usuário quer conhecer são PRIORITÁRIOS. Inclua todos os confirmados quando houver dias e horários suficientes.
+- Organize os lugares prioritários por proximidade geográfica e complete os horários livres com outros locais da lista.
 - Escolha os lugares que combinam com os interesses (${this.formData.interesses.join(', ')}) e com o orçamento.
 - Café, almoço e jantar devem ser estabelecimentos DESTA LISTA, com o nome escrito exatamente igual. Coloque os IDs em "refeicoesIds".
 - Evite repetir o mesmo lugar em dias diferentes. Se a lista acabar, pode repetir restaurantes ou sugerir uma atividade livre SEM nome de estabelecimento (ex: "Caminhada pelo centro histórico") com "lugarId" vazio.
-- NUNCA invente nomes de lugares, restaurantes ou cafés que não estejam na lista.
+- NUNCA invente nomes de lugares, restaurantes ou cafés que não estejam na lista. Se nenhum da lista servir, descreva sem nome (ex.: "Frutos do mar perto da orla"), com o ID vazio.
 - Se não houver cafés na lista, use uma padaria/restaurante da lista ou escreva "Café da manhã na hospedagem".
 - Organize cada dia com lugares próximos entre si quando possível (mesmo bairro/região).` : `MUITO IMPORTANTE SOBRE OS LOCAIS:
 - Use nomes REAIS e conhecidos de lugares, restaurantes e cafés que existem de fato em ${this.formData.destino} — nunca invente nomes genéricos ou fictícios (não use algo como "uma boutique local" ou "um restaurante típico" sem nome).
 - Em "cafe", sugira um café ou cafeteria real e conhecida, próxima à atividade principal daquele dia, compatível com o orçamento informado.
 - Em "almoco" e "jantar", sugira um restaurante real e conhecido, coerente com o orçamento informado (${this.formData.orcamento}).
-- Se não tiver certeza do nome exato de um estabelecimento, prefira descrever a atividade sem inventar um nome (ex: "Almoço no centro histórico").`;
+- Só escreva o NOME de um restaurante ou café se ele for conhecido de verdade (aparece em guias de viagem de ${this.formData.destino}). Se não tiver certeza, NÃO invente: descreva o tipo e a região, sem nome (ex.: "Frutos do mar no Mercado Público", "Café no centro histórico"). Um nome inventado é pior do que nenhum nome.`;
 
         return `Crie um roteiro de viagem para ${this.formData.destino} com duração de ${this.formData.duracao} dias, para ${this.formData.pessoas} pessoa${Number(this.formData.pessoas) > 1 ? 's' : ''}.
 ${periodo}
@@ -1026,6 +1181,7 @@ Nas atividades, refeições e dicas, considere se a viagem é individual, em cas
 
 ${blocoViajante}
 
+${blocoLugaresDesejados}
 ${regrasLocais}
 
 ${regrasRealismo}
@@ -1034,7 +1190,7 @@ Retorne somente um JSON válido, sem markdown, sem explicação e sem texto ante
 
 IMPORTANTE:
 - Gere exatamente ${this.formData.duracao} dias.
-- Para cada dia, gere de 2 a 4 atividades (menos no dia da chegada e no dia da volta).
+- Para cada dia inteiro, gere de 3 a 5 atividades; no dia da chegada e no da volta, de 1 a 3 (veja DIAS SEM BURACOS).
 - Use descrições curtas.
 - Não escreva textos longos.
 - O JSON precisa estar completo e válido.
@@ -1061,13 +1217,14 @@ Use exatamente esta estrutura:
                     "nome": "Nome da atividade",
                     "descricao": "Descrição curta considerando a viagem para ${this.formData.pessoas} pessoa${Number(this.formData.pessoas) > 1 ? 's' : ''}",
                     "custoEstimado": 0,
-                    "comoChegar": "Como ir do ponto anterior (transporte e tempo)",
+                    "comoChegar": "Da atividade anterior (ou do centro, se for a 1ª do dia): transporte e tempo",
                     "reserva": "sim ou não",
                     "local": "Bairro ou região"${lugares ? `,
                     "lugarId": "ID da lista (ex: A3) ou vazio se for atividade livre"` : ''}
                 }
             ],
             "refeicoes": {
+                "_obs": "use null nas refeições antes da chegada ou depois da volta",
                 "cafe": "${lugares ? 'Nome exato de um café da lista' : 'Nome real de um café/cafeteria conhecido perto da atividade do dia, adequado ao orçamento'}",
                 "almoco": "${lugares ? 'Nome exato de um restaurante da lista' : `Nome real de um restaurante conhecido, adequado ao orçamento (${this.formData.orcamento})`}",
                 "jantar": "${lugares ? 'Nome exato de um restaurante da lista' : `Nome real de um restaurante conhecido, adequado ao orçamento (${this.formData.orcamento})`}"
@@ -1075,9 +1232,10 @@ Use exatamente esta estrutura:
             "refeicoesIds": { "cafe": "C1", "almoco": "R2", "jantar": "R5" },` : ''}
             "refeicoesCustos": { "cafe": 0, "almoco": 0, "jantar": 0 },
             "transporteLocalDia": 0,
-            "dicas": "Dica curta considerando a viagem para ${this.formData.pessoas} pessoa${Number(this.formData.pessoas) > 1 ? 's' : ''}"
+            "dicas": "Dica ESPECÍFICA deste dia em ${this.formData.destino} (lugar, horário, transporte ou costume local), considerando ${this.formData.pessoas} pessoa${Number(this.formData.pessoas) > 1 ? 's' : ''}"
         }
-    ]
+    ],
+    "hospedagem": { "economico": 0, "moderado": 0, "luxo": 0 }
 }
 
 Retorne APENAS o JSON puro.`;
@@ -1096,6 +1254,7 @@ Retorne APENAS o JSON puro.`;
                 duracao: Number(this.formData.duracao),
                 pessoas: Number(this.formData.pessoas),
                 interesses: this.formData.interesses,
+                lugaresDesejados: this.formData.lugaresDesejados,
                 orcamento: this.formData.orcamento,
                 origem: this.formData.origem || '',
                 orcamentoValor: numeroSeguro(this.formData.orcamentoValor),
@@ -1110,6 +1269,7 @@ Retorne APENAS o JSON puro.`;
                     duracao: Number(this.formData.duracao),
                     pessoas: Number(this.formData.pessoas),
                     interesses: this.formData.interesses,
+                    lugaresDesejados: this.formData.lugaresDesejados,
                     orcamento: this.formData.orcamento,
                     origem: this.formData.origem || '',
                     orcamentoValor: numeroSeguro(this.formData.orcamentoValor)

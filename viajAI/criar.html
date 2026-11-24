@@ -23,7 +23,7 @@
             <div class="header-content">
                 <nav class="nav">
                     <a href="indice.html" class="nav-link">Início</a>
-                    <a href="painel.html" class="nav-link">Meus Roteiros</a>
+                    <a href="painel.html" class="nav-link so-logado">Meus Roteiros</a>
                 </nav>
                 <div class="header-actions">
                     <button class="btn-login" id="btnLogin">Entrar</button>
@@ -222,6 +222,13 @@
                             </label>
                         </div>
 
+                        <div class="form-group lugares-desejados-group">
+                            <label for="lugaresDesejados">Tem algum lugar específico que deseja conhecer? <small>(opcional)</small></label>
+                            <textarea id="lugaresDesejados" name="lugaresDesejados" rows="4" maxlength="500"
+                                placeholder="Digite até 5 lugares, um por linha. Ex.:Torre de Belém - Oceanário de Lisboa - Time Out Market"></textarea>
+                            <small class="campo-ajuda">Vamos tentar confirmar esses lugares no mapa e priorizá-los no seu roteiro, organizando os demais passeios ao redor deles.</small>
+                        </div>
+
                         <div class="form-actions">
                             <button type="button" class="btn-secondary prev-step" data-prev="2">Voltar</button>
                             <button type="button" class="btn-primary next-step" data-next="4">Próximo</button>
@@ -301,6 +308,10 @@
                                 <span class="summary-label">Interesses:</span>
                                 <span class="summary-value" id="summaryInteresses">-</span>
                             </div>
+                            <div class="summary-item" id="summaryLugaresDesejadosWrapper">
+                                <span class="summary-label">Lugares desejados:</span>
+                                <span class="summary-value" id="summaryLugaresDesejados">Nenhum informado</span>
+                            </div>
                             <div class="summary-item">
                                 <span class="summary-label">Orçamento:</span>
                                 <span class="summary-value" id="summaryOrcamento">-</span>
@@ -314,6 +325,17 @@
                                 <span id="generateLoader" class="hidden">Gerando...</span>
                             </button>
                         </div>
+                        <div id="painelEspera" class="painel-espera hidden" role="status" aria-live="polite">
+                            <p class="painel-espera-titulo">Estamos montando o seu roteiro. Isso leva de 1 a 2 minutos.</p>
+                            <p class="painel-espera-aviso">Deixe esta aba aberta, por favor.</p>
+                            <ul class="painel-espera-etapas">
+                                <li id="etapa1" class="etapa">Buscando lugares reais no destino</li>
+                                <li id="etapa2" class="etapa">Montando o roteiro com IA</li>
+                                <li id="etapa3" class="etapa">Conferindo custos e salvando</li>
+                            </ul>
+                        </div>
+                    </div>
+                </form>
                     </div>
                 </form>
             </main>

@@ -1,14 +1,5 @@
 // js/lugares-reais.js
 // Busca lugares que EXISTEM de verdade no destino antes de pedir o roteiro à IA.
-//
-// Por quê: o modelo da OpenAI não consulta a internet. Em cidades menores ele não
-// conhece os estabelecimentos e acaba inventando nomes. Então primeiro buscamos
-// pontos turísticos, restaurantes e cafés reais no OpenStreetMap (mapa aberto,
-// gratuito e sem chave) e mandamos essa lista para a IA escolher.
-//
-// Serviços usados (ambos aceitam chamadas direto do navegador):
-//  - Nominatim: encontra a cidade e suas coordenadas
-//  - Overpass:  lista os lugares com nome dentro de um raio em volta da cidade
 
 const NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search';
 const OVERPASS_URLS = [
@@ -64,6 +55,54 @@ function normalizarNome(texto) {
     return String(texto || '')
         .normalize('NFD').replace(/[̀-ͯ]/g, '')
         .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+// Confere os lugares que a pessoa digitou contra os nomes reais encontrados no mapa.
+// A IA recebe somente os confirmados como locais obrigatórios, evitando inventar
+// coordenadas ou tratar uma sugestão ambígua como se fosse um lugar validado.
+function encontrarLugaresDesejados(solicitados, lugares) {
+    const entradas = Array.isArray(solicitados) ? solicitados : [];
+    const disponiveis = [
+        ...((lugares && lugares.atracoes) || []),
+        ...((lugares && lugares.restaurantes) || []),
+        ...((lugares && lugares.cafes) || [])
+    ];
+    const usados = new Set();
+
+    return entradas.map(solicitado => {
+        const texto = String(solicitado || '').trim();
+        const alvo = normalizarNome(texto);
+        if (!alvo) return null;
+
+        const palavrasAlvo = new Set(alvo.split(' ').filter(p => p.length > 2));
+        let melhor = null;
+        let melhorNota = 0;
+
+        disponiveis.forEach(lugar => {
+            const nome = normalizarNome(lugar.nome);
+            if (!nome || usados.has(lugar.id)) return;
+
+            const palavrasNome = new Set(nome.split(' ').filter(p => p.length > 2));
+            const exato = nome === alvo || nome.includes(alvo) || alvo.includes(nome);
+            const comuns = [...palavrasAlvo].filter(p => palavrasNome.has(p)).length;
+            const cobertura = palavrasAlvo.size ? comuns / palavrasAlvo.size : 0;
+            const nota = exato ? 1 : cobertura;
+
+            if (nota > melhorNota && (exato || cobertura >= 0.6)) {
+                melhor = lugar;
+                melhorNota = nota;
+            }
+        });
+
+        if (melhor) usados.add(melhor.id);
+        return {
+            solicitado: texto,
+            encontrado: Boolean(melhor),
+            lugar: melhor || null,
+            id: melhor ? melhor.id : '',
+            nome: melhor ? melhor.nome : ''
+        };
+    }).filter(Boolean);
 }
 
 function lerCacheLugares(chave) {
@@ -189,6 +228,8 @@ function converterElemento(elemento, centro) {
         cozinha,
         bairro: tags['addr:suburb'] || tags['addr:neighbourhood'] || '',
         wikipedia: (tags.wikipedia || '').replace(/^[a-z-]+:/, ''),
+        wikipediaIdioma: ((tags.wikipedia || '').match(/^([a-z-]+):/) || [])[1] || '',
+        wikidata: /^Q\d+$/.test(tags.wikidata || '') ? tags.wikidata : '',
         lat: Number(lat.toFixed(6)),
         lon: Number(lon.toFixed(6)),
         nota: pontuarLugar(tags, distancia)
@@ -259,20 +300,37 @@ function formatarLugaresParaPrompt(lugares) {
     ].join('\n');
 }
 
+// "Restaurante Zephyr", "Café Du Centre" parecem nome de lugar;
+// "Frutos do mar perto da orla" ou "Café da manhã na hospedagem" são descrições
+function pareceNomeDeEstabelecimento(texto) {
+    const t = String(texto || '').trim();
+    if (!t) return false;
+    if (/\b(perto|pr[oó]ximo|regi[aã]o|hospedagem|hotel|livre|escolha|qualquer|local|t[ií]pico|op[cç][aã]o|na orla|no centro|no mercado|na praia)\b/i.test(t)) return false;
+    // Duas ou mais palavras com inicial maiúscula (fora a primeira) = cara de nome próprio
+    const palavrasMaiusculas = t.split(/\s+/).slice(1).filter(p => /^[A-ZÀ-Ý]/.test(p));
+    return palavrasMaiusculas.length >= 1;
+}
+
 // Depois que a IA responde: confere os IDs, corrige nomes e anexa a localização
 function enriquecerComLugaresReais(roteiro, lugares) {
     const porId = {};
     [...lugares.atracoes, ...lugares.restaurantes, ...lugares.cafes].forEach(l => { porId[l.id] = l; });
 
-    const localizacao = l => ({ nome: l.nome, lat: l.lat, lon: l.lon, tipo: l.tipo, wikipedia: l.wikipedia || '' });
+    const localizacao = l => ({
+        nome: l.nome, lat: l.lat, lon: l.lon, tipo: l.tipo,
+        wikipedia: l.wikipedia || '', wikipediaIdioma: l.wikipediaIdioma || '', wikidata: l.wikidata || ''
+    });
 
     // Se a IA esquecer o ID, tenta achar o lugar pelo nome (ex.: "Visita ao Museu X" -> "Museu X")
     const acharPorNome = (texto, candidatos) => {
         const alvo = normalizarNome(texto);
         if (alvo.length < 4) return null;
+        const contemPalavras = (maior, menor) => (' ' + maior + ' ').includes(' ' + menor + ' ');
         return candidatos.find(l => {
             const nome = normalizarNome(l.nome);
-            return nome.length >= 4 && (alvo.includes(nome) || nome.includes(alvo));
+            // Nomes curtos/genéricos ("Cafe", "Jardim") casariam com qualquer atividade
+            const nomeUtil = nome.length >= 8 || nome.split(' ').length >= 2;
+            return nomeUtil && (contemPalavras(alvo, nome) || contemPalavras(nome, alvo));
         }) || null;
     };
     const todosLugares = [...lugares.atracoes, ...lugares.restaurantes, ...lugares.cafes];
@@ -300,16 +358,27 @@ function enriquecerComLugaresReais(roteiro, lugares) {
         dia.refeicoes = dia.refeicoes || {};
         dia.refeicoesReais = {};
 
+        // Região do dia, para descrever a refeição quando o nome não é confiável
+        const regiaoDoDia = ((dia.atividades || []).find(a => a.local) || {}).local || 'centro';
+
         ['cafe', 'almoco', 'jantar'].forEach(refeicao => {
+            const texto = dia.refeicoes[refeicao];
+            if (!texto) return; // refeição antes da chegada/depois da volta
+
             total++;
             const lugar = porId[String(ids[refeicao] || '').trim().toUpperCase()]
-                || acharPorNome(dia.refeicoes[refeicao], estabelecimentos);
+                || acharPorNome(texto, estabelecimentos);
 
             if (lugar) {
                 verificados++;
                 // Usa o nome exato do mapa (evita a IA "enfeitar" ou errar o nome)
                 dia.refeicoes[refeicao] = lugar.nome + (lugar.cozinha ? ` (${lugar.cozinha})` : '');
                 dia.refeicoesReais[refeicao] = localizacao(lugar);
+            } else if (pareceNomeDeEstabelecimento(texto)) {
+                // A IA citou um nome que NÃO está no mapa: provavelmente inventado.
+                // Melhor uma sugestão sem nome do que um restaurante que não existe.
+                const tipo = { cafe: 'Café ou padaria', almoco: 'Restaurante à escolha', jantar: 'Restaurante à escolha' }[refeicao];
+                dia.refeicoes[refeicao] = `${tipo} perto de ${regiaoDoDia}`;
             }
         });
 

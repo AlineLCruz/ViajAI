@@ -172,6 +172,11 @@ class AuthManager {
         const btnLogin = document.getElementById('btnLogin');
         const btnCadastro = document.getElementById('btnCadastro');
 
+        // "Meus Roteiros" só aparece para quem está logado
+        document.querySelectorAll('.so-logado').forEach(el => {
+            el.classList.toggle('visivel', !!this.currentUser);
+        });
+
         if (this.currentUser) {
             // Usuário autenticado
             if (btnLogin) {

@@ -205,16 +205,12 @@ class ResultManager {
             const atividades = dia.atividades || [];
 
             atividades.forEach((atividade, idx) => {
-                const cidade = cidadeDoDestino(this.itinerary.destino);
-                // Busca do mais específico (nome do lugar + cidade) ao mais genérico (cidade)
+                // Foto do lugar exato (Wikidata/Wikipédia do OpenStreetMap); se não achar, da cidade
                 const imagemHTML = htmlImagem({
-                    termos: [
-                        atividade.lugarReal && atividade.lugarReal.wikipedia,
-                        atividade.lugarReal ? `${atividade.lugarReal.nome} ${cidade}` : '',
-                        atividade.nome ? `${atividade.nome} ${cidade}` : '',
-                        atividade.local ? `${atividade.local} ${cidade}` : '',
-                        cidade
-                    ],
+                    nome: atividade.nome,
+                    local: atividade.local || '',
+                    lugar: atividade.lugarReal,
+                    destino: this.itinerary.destino,
                     alt: atividade.nome || 'Atividade',
                     largura: 300,
                     altura: 220
@@ -251,29 +247,20 @@ class ResultManager {
 
                 ${activitiesHTML}
 
-                <div class="meals-section">
+                ${['cafe', 'almoco', 'jantar'].some(r => refeicoes[r]) ? `<div class="meals-section">
                     <h4>Refeições</h4>
                     <div class="meals-grid">
+                        ${[['cafe', 'Café'], ['almoco', 'Almoço'], ['jantar', 'Jantar']]
+                            .filter(([r]) => refeicoes[r]) // refeição antes da chegada/depois da volta não aparece
+                            .map(([r, rotulo]) => `
                         <div class="meal-item">
-                            <div class="meal-label">Café</div>
-                            <div class="meal-name">${escaparHTML(refeicoes.cafe || 'Sugestão não informada')}</div>
-                            ${htmlCusto((dia.refeicoesCustos || {}).cafe, 'meal-cost')}
-                            ${htmlLinkMapa(refeicoesReais.cafe, this.itinerary, refeicoes.cafe)}
-                        </div>
-                        <div class="meal-item">
-                            <div class="meal-label">Almoço</div>
-                            <div class="meal-name">${escaparHTML(refeicoes.almoco || 'Sugestão não informada')}</div>
-                            ${htmlCusto((dia.refeicoesCustos || {}).almoco, 'meal-cost')}
-                            ${htmlLinkMapa(refeicoesReais.almoco, this.itinerary, refeicoes.almoco)}
-                        </div>
-                        <div class="meal-item">
-                            <div class="meal-label">Jantar</div>
-                            <div class="meal-name">${escaparHTML(refeicoes.jantar || 'Sugestão não informada')}</div>
-                            ${htmlCusto((dia.refeicoesCustos || {}).jantar, 'meal-cost')}
-                            ${htmlLinkMapa(refeicoesReais.jantar, this.itinerary, refeicoes.jantar)}
-                        </div>
+                            <div class="meal-label">${rotulo}</div>
+                            <div class="meal-name">${escaparHTML(refeicoes[r])}</div>
+                            ${htmlCusto((dia.refeicoesCustos || {})[r], 'meal-cost')}
+                            ${htmlLinkMapa(refeicoesReais[r], this.itinerary, refeicoes[r])}
+                        </div>`).join('')}
                     </div>
-                </div>
+                </div>` : ''}
 
                 ${temCustos && dia.custoTotalDia ? `<div class="day-cost">💰 Custo estimado do dia: <strong>${fmtReais(dia.custoTotalDia)}</strong>${dia.transporteLocalDia ? ` (inclui ~${fmtReais(dia.transporteLocalDia)} de transporte local)` : ''}</div>` : ''}
 
@@ -347,7 +334,7 @@ class ResultManager {
             btnFavorite.onclick = () => this.toggleFavorite();
         }
 
-        this.setupHotelLinks();
+        renderizarHospedagem(this.itinerary);
 
         if (btnShare) {
             btnShare.onclick = () => this.shareItinerary();
@@ -458,18 +445,6 @@ class ResultManager {
         }
     }
 
-    setupHotelLinks() {
-        const destino = this.itinerary?.destino || '';
-        const hotelButtons = document.querySelectorAll('#hotelsGrid .hotel-card button');
-
-        hotelButtons.forEach(btn => {
-            btn.onclick = () => {
-                const query = encodeURIComponent(destino);
-                window.open(`https://www.booking.com/searchresults.html?ss=${query}`, '_blank');
-            };
-        });
-    }
-
     // Publica o roteiro no Firestore (coleção "roteiros") para que o link
     // funcione em qualquer dispositivo. Retorna o ID do documento público.
     async publicarRoteiro() {
@@ -528,32 +503,46 @@ class ResultManager {
             descricao: this.itinerary.descricao || '',
             dias: this.itinerary.dias || [],
             fonteLugares: this.itinerary.fonteLugares || null,
+            hospedagem: this.itinerary.hospedagem || null,
+            dataInicio: this.itinerary.dataInicio || '',
+            dataFim: this.itinerary.dataFim || '',
             autorNome: user ? (user.displayName || '') : ''
         }));
     }
 
+    // Explica no console por que o Firestore falhou (ajuda a configurar o projeto)
+    motivoFalhaFirestore(error) {
+        const codigo = error && error.code;
+        if (codigo === 'permission-denied') {
+            return 'As regras do Firestore recusaram a gravação. Publique o conteúdo de firestore.rules em Firebase Console > Firestore Database > Regras.';
+        }
+        if (codigo === 'not-found' || /database .* does not exist|NOT_FOUND/i.test((error && error.message) || '')) {
+            return 'O banco ainda não existe. Crie em Firebase Console > Firestore Database > Criar banco de dados.';
+        }
+        if (codigo === 'unavailable' || /Tempo esgotado/.test((error && error.message) || '')) {
+            return 'O Firestore não respondeu (sem internet, rede bloqueando ou banco não criado).';
+        }
+        return (error && error.message) || 'erro desconhecido';
+    }
+
     // Gera o link de compartilhamento.
-    // 1º tenta o Firestore (link curto). Se ele não responder em 8s ou recusar,
-    // usa o plano B: o roteiro vai compactado dentro do próprio link.
+    // 1º tenta o Firestore (link curto: compartilhado.html?id=...).
+    // Se ele não responder em 8s ou recusar, usa o plano B: o roteiro vai
+    // compactado dentro do próprio link (link longo, mas funciona sem banco).
+    // Tenta o Firestore a cada clique: uma falha passageira não deixa
+    // todos os links seguintes longos.
     async gerarLinkCompartilhamento() {
         const base = new URL('compartilhado.html', window.location.href).href;
 
-        if (sessionStorage.getItem('viajai_firestore_indisponivel') !== '1') {
-            try {
-                const tempoEsgotado = new Promise((_, reject) => {
-                    setTimeout(() => reject(new Error('Tempo esgotado ao conectar no Firestore')), 8000);
-                });
-                const idPublico = await Promise.race([this.publicarRoteiro(), tempoEsgotado]);
-                return `${base}?id=${encodeURIComponent(idPublico)}`;
-            } catch (error) {
-                console.warn(
-                    '⚠️ Não foi possível salvar o roteiro no Firestore. Usando link com o roteiro embutido.\n' +
-                    'Para links curtos: crie o banco em Firebase Console > Firestore Database e publique as regras do arquivo firestore.rules.\n',
-                    error
-                );
-                // Evita esperar de novo nesta sessão
-                sessionStorage.setItem('viajai_firestore_indisponivel', '1');
-            }
+        try {
+            const tempoEsgotado = new Promise((_, reject) => {
+                setTimeout(() => reject(new Error('Tempo esgotado ao conectar no Firestore')), 8000);
+            });
+            const idPublico = await Promise.race([this.publicarRoteiro(), tempoEsgotado]);
+            return `${base}?id=${encodeURIComponent(idPublico)}`;
+        } catch (error) {
+            console.warn('⚠️ Link curto indisponível, usando link com o roteiro embutido. Motivo: '
+                + this.motivoFalhaFirestore(error), error);
         }
 
         const codigo = await codificarRoteiroParaLink(this.dadosParaCompartilhar());
@@ -561,6 +550,13 @@ class ResultManager {
     }
 
     async shareItinerary() {
+        const jaPublicado = this.itinerary.idCompartilhado
+            || (this.itineraryId && !this.itineraryId.startsWith('local_'));
+        if (!jaPublicado && !firebase.auth().currentUser) {
+            alert('Entre na sua conta para gerar um link curto de compartilhamento.');
+            return;
+        }
+
         const btn = document.getElementById('btnShare');
         const textoOriginal = btn ? btn.textContent : '';
 

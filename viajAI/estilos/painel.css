@@ -287,14 +287,28 @@
         gap: 12px;
     }
 
-    .nav-item {
-        flex: 1;
-        justify-content: center;
-        padding: 12px 8px;
+    /* Abas viram uma barra compacta, com o nome embaixo do ícone */
+    .sidebar-dashboard {
+        padding: 6px;
     }
 
-    .nav-item span:last-child {
-        display: none;
+    .sidebar-nav {
+        gap: 6px;
+        flex-wrap: nowrap;
+    }
+
+    .nav-item {
+        flex: 1;
+        flex-direction: column;
+        justify-content: center;
+        gap: 2px;
+        padding: 8px 4px;
+        font-size: 12px;
+        text-align: center;
+    }
+
+    .nav-item .icon {
+        font-size: 16px;
     }
 
     .trips-grid {

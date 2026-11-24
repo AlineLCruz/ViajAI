@@ -3,7 +3,7 @@ class DashboardManager {
     constructor() {
         this.currentUser = null;
         this.trips = [];
-        this.activeTab = 'explorar';
+        this.activeTab = 'viagens'; // abre nos roteiros da pessoa (antes abria em Explorar, quase vazio)
         this.checkAuth();
         this.setupEventListeners();
     }
@@ -25,18 +25,10 @@ class DashboardManager {
 
     setupEventListeners() {
         const btnCreateNew = document.getElementById('btnCreateNew');
-        const btnLogout = document.getElementById('btnLogout');
 
         if (btnCreateNew) {
             btnCreateNew.addEventListener('click', () => {
                 window.location.href = 'criar.html';
-            });
-        }
-
-        if (btnLogout) {
-            btnLogout.addEventListener('click', async () => {
-                await authManager.logout();
-                window.location.href = 'indice.html';
             });
         }
 
@@ -162,9 +154,9 @@ class DashboardManager {
         }
 
         list.forEach(trip => {
-            const cidade = cidadeDoDestino(trip.destino);
             const imagemHTML = htmlImagem({
-                termos: [cidade, trip.destino],
+                tipo: 'cidade',
+                destino: trip.destino,
                 alt: trip.titulo,
                 classe: 'trip-image',
                 largura: 400,

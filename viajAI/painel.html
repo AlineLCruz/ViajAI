@@ -37,11 +37,11 @@
         <!-- Sidebar -->
         <aside class="sidebar-dashboard">
             <nav class="sidebar-nav">
-                <button type="button" class="nav-item active" data-tab="explorar">
+                <button type="button" class="nav-item" data-tab="explorar">
                     <span class="icon">🧭</span>
                     <span>Explorar</span>
                 </button>
-                <button type="button" class="nav-item" data-tab="viagens">
+                <button type="button" class="nav-item active" data-tab="viagens">
                     <span class="icon">✈️</span>
                     <span>Minhas Viagens</span>
                 </button>
@@ -51,15 +51,14 @@
                 </button>
             </nav>
 
-            <button class="btn-primary" style="width: 100%; margin-top: 32px;" id="btnLogout">Sair</button>
         </aside>
 
         <!-- Conteúdo Principal -->
         <main class="dashboard-content">
             <div class="dashboard-header">
                 <div>
-                    <h1 id="dashboardTitle">Explorar</h1>
-                    <p id="dashboardSubtitle">Sugestões para sua próxima aventura.</p>
+                    <h1 id="dashboardTitle">Minhas Viagens</h1>
+                    <p id="dashboardSubtitle">Todos os roteiros que você já criou.</p>
                 </div>
                 <button class="btn-primary btn-large" id="btnCreateNew">
                     <span>➕</span> Criar novo roteiro
@@ -67,7 +66,7 @@
             </div>
 
             <!-- Aba Explorar -->
-            <section class="tab-panel" id="panelExplorar">
+            <section class="tab-panel hidden" id="panelExplorar">
                 <div class="ai-insight">
                     <h4>🤖 Sugestão para você</h4>
                     <p id="aiInsightText">Crie seu primeiro roteiro para começarmos a sugerir novos destinos com base no seu perfil de viagem!</p>
@@ -75,7 +74,7 @@
             </section>
 
             <!-- Aba Minhas Viagens -->
-            <section class="tab-panel hidden" id="panelViagens">
+            <section class="tab-panel" id="panelViagens">
                 <div class="trips-grid" id="tripsGrid"></div>
             </section>
 

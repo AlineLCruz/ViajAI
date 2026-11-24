@@ -179,7 +179,8 @@
 }
 
 .form-group input,
-.form-group select {
+.form-group select,
+.form-group textarea {
     width: 100%;
     padding: 14px 16px;
     border: 1px solid var(--neutral-gray);
@@ -190,8 +191,15 @@
     background-color: white;
 }
 
+.form-group textarea {
+    min-height: 104px;
+    resize: vertical;
+    line-height: 1.5;
+}
+
 .form-group input:focus,
-.form-group select:focus {
+.form-group select:focus,
+.form-group textarea:focus {
     outline: none;
     border-color: var(--primary);
     box-shadow: 0 0 0 3px rgba(45, 134, 89, 0.1);
@@ -224,6 +232,10 @@
     grid-template-columns: repeat(3, 1fr);
     gap: 12px;
     margin-bottom: 24px;
+}
+
+.lugares-desejados-group {
+    margin-top: 8px;
 }
 
 /* ===== ORÇAMENTO ===== */
@@ -561,7 +573,6 @@
     font-weight: 600;
 }
 
-
 /* Texto de ajuda embaixo dos campos */
 .campo-ajuda {
     display: block;
@@ -570,3 +581,40 @@
     color: #667085;
     line-height: 1.4;
 }
+
+/* Quadro de espera ao gerar o roteiro */
+.painel-espera {
+    margin-top: 1.5rem;
+    padding: 1.25rem;
+    border-radius: 12px;
+    background: #F2F4F7;
+    text-align: center;
+}
+
+.painel-espera-titulo {
+    font-weight: 600;
+    margin-bottom: 0.25rem;
+}
+
+.painel-espera-aviso {
+    color: #667085;
+    font-size: 0.9rem;
+    margin-bottom: 1rem;
+}
+
+.painel-espera-etapas {
+    list-style: none;
+    padding: 0;
+    margin: 0 auto;
+    display: inline-block;
+    text-align: left;
+}
+
+.painel-espera-etapas .etapa { padding: 0.3rem 0; color: #98A2B3; }
+.painel-espera-etapas .etapa::before { content: '⬜ '; }
+
+.painel-espera-etapas .etapa.ativa { color: #101828; font-weight: 600; }
+.painel-espera-etapas .etapa.ativa::before { content: '⏳ '; }
+
+.painel-espera-etapas .etapa.feita { color: #067647; }
+.painel-espera-etapas .etapa.feita::before { content: '✅ '; }

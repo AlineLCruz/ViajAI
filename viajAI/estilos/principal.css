@@ -376,3 +376,8 @@ input::placeholder {
         padding: 8px 10px;
     }
 }
+
+/* Links que só aparecem para quem está logado (ex.: "Meus Roteiros") */
+.so-logado:not(.visivel) {
+    display: none !important;
+}

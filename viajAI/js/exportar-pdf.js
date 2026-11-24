@@ -124,7 +124,7 @@ async function exportarRoteiroPDF(roteiro, botao, rodape) {
         elemento = document.createElement('div');
         elemento.style.cssText = 'position: fixed; left: -10000px; top: 0;';
         const conteudo = document.createElement('div');
-        conteudo.style.cssText = 'width: 720px; background: #fff;';
+        conteudo.style.cssText = 'width: 690px; background: #fff; box-sizing: border-box;'; // cabe na largura útil do A4 (antes 720px cortava a borda direita)
         conteudo.innerHTML = html;
         elemento.appendChild(conteudo);
         document.body.appendChild(elemento);
