@@ -1,0 +1,102 @@
+# .gitignore - Arquivo de configuração Git para ViajAI
+
+# ============================================
+# 🔐 CREDENCIAIS E VARIÁVEIS DE AMBIENTE
+# ============================================
+.env
+.env.local
+.env.*.local
+config-openai.js
+*.pem
+*.key
+
+# ============================================
+# 📁 IDE E EDITOR
+# ============================================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+*.sublime-project
+*.sublime-workspace
+
+# ============================================
+# 📦 NODE E DEPENDÊNCIAS
+# ============================================
+node_modules/
+package-lock.json
+yarn.lock
+npm-debug.log
+yarn-error.log
+
+# ============================================
+# 🔨 BUILD E DISTRIBUIÇÃO
+# ============================================
+dist/
+build/
+*.min.js
+*.min.css
+
+# ============================================
+# 📊 LOGS E CACHE
+# ============================================
+*.log
+logs/
+.cache/
+.tmp/
+
+# ============================================
+# 🗂️ ARQUIVOS DO SISTEMA
+# ============================================
+.DS_Store
+Thumbs.db
+.directory
+.AppleDouble
+.LSOverride
+
+# ============================================
+# 🧪 TESTES
+# ============================================
+coverage/
+.nyc_output/
+*.coverage
+
+# ============================================
+# 📱 COMPILADOS
+# ============================================
+*.com
+*.class
+*.dll
+*.exe
+*.o
+*.so
+
+# ============================================
+# 🌐 FIREBASE ESPECÍFICO
+# ============================================
+.firebaserc
+firebase-debug.log
+.firebase/
+
+
+# Chaves OpenAI
+OPENAI_KEY.txt
+openai-key.txt
+
+# Senhas
+passwords.txt
+secrets.json
+credentials.json
+
+# Tokens
+token.txt
+api-tokens.json
+
+# Arquivos pessoais
+meu-config.js
+teste-*.html
+temp/
+old/
